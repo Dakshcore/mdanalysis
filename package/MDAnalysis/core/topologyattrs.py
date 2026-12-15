@@ -1911,8 +1911,11 @@ class Masses(AtomAttr):
         """
 
         def _gyration(recenteredpos, masses):
-            if len(masses.shape) > 1:
-                masses = np.squeeze(masses)
+            # ``masses`` arrives as (n,) for a whole group and as (n, 1) for a
+            # compound; ravel() flattens both without collapsing a
+            # single-particle compound to a 0-d array, which no broadcast
+            # against ``recenteredpos`` can use.
+            masses = np.ravel(masses)
             tensor = np.einsum(
                 "ki,kj->ij",
                 recenteredpos,
@@ -1996,23 +1999,33 @@ class Masses(AtomAttr):
            Superfluous kwargs were removed.
         .. versionchanged:: 2.5.0
            Added calculation for any `compound` type
+        .. versionchanged:: 2.12.0
+           Results for ``compound`` other than ``'group'`` are now computed
+           per compound instead of broadcasting the mean over the last axis,
+           and a compound consisting of a single particle returns 0 instead of
+           raising an error or returning ``nan``
         """
         atomgroup = group.atoms
         eig_vals = atomgroup.gyration_moments(
             wrap=wrap, unwrap=unwrap, compound=compound
         )
         if len(eig_vals.shape) > 1:
-            shape = (
-                27.0
-                * np.prod(eig_vals - np.mean(eig_vals, axis=1), axis=1)
-                / np.power(np.sum(eig_vals, axis=1), 3)
+            denom = np.sum(eig_vals, axis=1) ** 3
+            numer = 27.0 * np.prod(
+                eig_vals - np.mean(eig_vals, axis=1, keepdims=True), axis=1
             )
+            with np.errstate(invalid="ignore", divide="ignore"):
+                shape = np.where(denom == 0.0, 0.0, numer / denom)
         else:
-            shape = (
-                27.0
-                * np.prod(eig_vals - np.mean(eig_vals))
-                / np.power(np.sum(eig_vals), 3)
-            )
+            if np.sum(eig_vals) == 0.0:
+                # a single-particle group has a vanishing gyration tensor
+                shape = 0.0
+            else:
+                shape = (
+                    27.0
+                    * np.prod(eig_vals - np.mean(eig_vals))
+                    / np.power(np.sum(eig_vals), 3)
+                )
 
         return shape
 
@@ -2048,21 +2061,35 @@ class Masses(AtomAttr):
            is deprecated and will be removed in version 3.0.
         .. versionchanged:: 2.5.0
            Added calculation for any `compound` type
+        .. versionchanged:: 2.12.0
+           Results for ``compound`` other than ``'group'`` are now computed
+           per compound instead of broadcasting the mean over the last axis,
+           and a compound consisting of a single particle returns 0 instead of
+           raising an error or returning ``nan``
         """
         atomgroup = group.atoms
         eig_vals = atomgroup.gyration_moments(
             wrap=wrap, unwrap=unwrap, compound=compound
         )
         if len(eig_vals.shape) > 1:
-            shape = (3.0 / 2.0) * (
-                np.sum((eig_vals - np.mean(eig_vals, axis=1)) ** 2, axis=1)
-                / np.sum(eig_vals, axis=1) ** 2
+            denom = np.sum(eig_vals, axis=1) ** 2
+            numer = np.sum(
+                (eig_vals - np.mean(eig_vals, axis=1, keepdims=True)) ** 2,
+                axis=1,
             )
+            with np.errstate(invalid="ignore", divide="ignore"):
+                shape = np.where(
+                    denom == 0.0, 0.0, (3.0 / 2.0) * numer / denom
+                )
         else:
-            shape = (3.0 / 2.0) * (
-                np.sum((eig_vals - np.mean(eig_vals)) ** 2)
-                / np.sum(eig_vals) ** 2
-            )
+            if np.sum(eig_vals) == 0.0:
+                # a single-particle group has a vanishing gyration tensor
+                shape = 0.0
+            else:
+                shape = (3.0 / 2.0) * (
+                    np.sum((eig_vals - np.mean(eig_vals)) ** 2)
+                    / np.sum(eig_vals) ** 2
+                )
 
         return shape
 

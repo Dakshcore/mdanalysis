@@ -1152,8 +1152,10 @@ class TestUnwrapFlag(object):
                 [-721.50785456, -91.32156884, 6509.31735029],
             ]
         ),
-        "asphericity": np.array([0.135, 0.047, 0.094]),
-        "shape_parameter": np.array([-0.112, -0.004, 0.02]),
+        # per-compound values, equal to the per-residue calculation
+        # (Issue #5600)
+        "asphericity": np.array([0.109383, 0.051027, 0.125861]),
+        "shape_parameter": np.array([-0.072307, 0.010029, 0.062713]),
     }
 
     ref_Unwrap_residues = {
@@ -1180,8 +1182,9 @@ class TestUnwrapFlag(object):
                 [2925.883, 3354.832, 8989.946],
             ]
         ),
-        "asphericity": np.array([0.61, 0.701, 0.381]),
-        "shape_parameter": np.array([-0.461, 0.35, 0.311]),
+        # per-compound values after unwrapping (Issue #5600)
+        "asphericity": np.array([0.115161, 0.626789, 0.336552]),
+        "shape_parameter": np.array([-0.056538, 0.927872, 0.332441]),
     }
 
     ref_noUnwrap = {
@@ -1266,6 +1269,49 @@ class TestUnwrapFlag(object):
             # We test unwrap=False as the default behavior
             result = method()
         assert_almost_equal(result, ref[method_name], self.prec)
+
+
+class TestCompoundAnisotropy(object):
+    """Regression tests for compound-wise anisotropy (Issue #5600)."""
+
+    @pytest.mark.parametrize("method_name", ("asphericity", "shape_parameter"))
+    @pytest.mark.parametrize("n_residues", (2, 3, 4, 5))
+    def test_compound_matches_per_compound(self, method_name, n_residues):
+        # with 2+ compounds the mean used to be broadcast along the wrong
+        # axis, raising for any count other than 3 and returning wrong values
+        # for exactly 3
+        atoms_per_residue = 6
+        n_atoms = n_residues * atoms_per_residue
+        rng = np.random.default_rng(0)
+        u = mda.Universe.empty(
+            n_atoms,
+            n_residues=n_residues,
+            atom_resindex=np.repeat(np.arange(n_residues), atoms_per_residue),
+            trajectory=True,
+        )
+        u.add_TopologyAttr("masses", np.full(n_atoms, 12.0))
+        u.atoms.positions = (rng.normal(size=(n_atoms, 3)) * 10).astype(
+            np.float32
+        )
+
+        result = getattr(u.atoms, method_name)(compound="residues")
+        expected = np.array(
+            [getattr(residue.atoms, method_name)() for residue in u.residues]
+        )
+        assert_almost_equal(result, expected, decimal=6)
+
+    @pytest.mark.parametrize("method_name", ("asphericity", "shape_parameter"))
+    def test_single_particle_compound_returns_zero(self, method_name):
+        # a one-atom compound has a vanishing gyration tensor; the ratio is
+        # 0/0, which used to raise or return nan
+        u = mda.Universe.empty(
+            3, n_residues=3, atom_resindex=[0, 1, 2], trajectory=True
+        )
+        u.add_TopologyAttr("masses", np.full(3, 12.0))
+        u.atoms.positions = np.eye(3, dtype=np.float32)
+
+        result = getattr(u.atoms, method_name)(compound="residues")
+        assert_almost_equal(result, np.zeros(3), decimal=6)
 
 
 class TestPBCFlag(object):
